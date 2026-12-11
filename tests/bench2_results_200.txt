@@ -1,0 +1,56 @@
+MACHINE|19|4|Unix|Mac (Apple Silicon)
+B|new|10000|sort x|    0.001
+B|new|10000|sort x, stable|    0.001
+B|new|10000|gsort x|    0.001
+B|new|10000|gsort -x|    0.012
+B|new|10000|gsort -x, mfirst|    0.006
+B|new|10000|sort s|    0.001
+B|new|10000|gsort s|    0.001
+B|new|10000|gsort -s|    0.007
+B|new|10000|sort g x|    0.001
+B|new|10000|gsort g -x|    0.013
+B|new|10000|usort x|    0.001
+B|new|10000|usort -x|    0.002
+B|new|10000|usort s|    0.005
+B|new|10000|usort -s|    0.005
+B|new|10000|usort g -x|    0.001
+B|new|10000|usort x if g < 50|    0.002
+B|new|10000|usort s, first(a, pos)|    0.006
+B|new|10000|bysort g: usort -x|    0.002
+B|new|100000|sort x|    0.007
+B|new|100000|sort x, stable|    0.008
+B|new|100000|gsort x|    0.007
+B|new|100000|gsort -x|    0.058
+B|new|100000|gsort -x, mfirst|    0.030
+B|new|100000|sort s|    0.008
+B|new|100000|gsort s|    0.009
+B|new|100000|gsort -s|    0.048
+B|new|100000|sort g x|    0.010
+B|new|100000|gsort g -x|    0.059
+B|new|100000|usort x|    0.009
+B|new|100000|usort -x|    0.017
+B|new|100000|usort s|    0.041
+B|new|100000|usort -s|    0.046
+B|new|100000|usort g -x|    0.021
+B|new|100000|usort x if g < 50|    0.031
+B|new|100000|usort s, first(a, pos)|    0.059
+B|new|100000|bysort g: usort -x|    0.022
+B|new|1000000|sort x|    0.180
+B|new|1000000|sort x, stable|    0.144
+B|new|1000000|gsort x|    0.127
+B|new|1000000|gsort -x|    0.379
+B|new|1000000|gsort -x, mfirst|    0.219
+B|new|1000000|sort s|    0.168
+B|new|1000000|gsort s|    0.143
+B|new|1000000|gsort -s|    0.306
+B|new|1000000|sort g x|    0.154
+B|new|1000000|gsort g -x|    0.442
+B|new|1000000|usort x|    0.186
+B|new|1000000|usort -x|    0.275
+B|new|1000000|usort s|    0.517
+B|new|1000000|usort -s|    0.656
+B|new|1000000|usort g -x|    0.317
+B|new|1000000|usort x if g < 50|    0.528
+B|new|1000000|usort s, first(a, pos)|    0.720
+B|new|1000000|bysort g: usort -x|    0.338
+B|DONE

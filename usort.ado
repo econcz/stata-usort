@@ -1,234 +1,256 @@
-*! version 1.2.0  20nov2025  I I Bolotov
-program def usort, sclass byable(onecall)
-	version 14
+*! version 2.0.0  10dec2026  I I Bolotov
+program define usort, byable(onecall)
+	version 14.0
 	/*
-		This program is a byable sort command, which allows a) custom first and 
-		last substrings, including system (.) and all remaining missing values, 
-		b) gsort-like syntax for the ascending and descending order, as well as 
-		c) conditional [if] and range [in] sorting. The program is built around 
-		the Stata sort command and adds the data-sorted flag (sorted by) to the 
-		dataset if all rows are selected and applies Mata _collate() otherwise. 
-		Sorting large datasets might be taxing on machine memory or disk space. 
+		Sorts the data in ascending or descending order by the collation rules
+		of a locale. It accepts the gsort-like syntax with + and -, by, [if]
+		and [in], words or substrings to be placed first or last, and the
+		placement of the system missing value (.) and the extended missing
+		values (.a, ..., .z). Each sort variable becomes one to three numeric
+		or sort-key variables (class, word rank, value), and one stable Stata
+		sort puts the data in order, so that ties keep their original order.
 
-		Author: Ilya Bolotov, MBA Ph.D.                                         
-		Date: 07 October 2024                                                   
+		Author: Ilya Bolotov, MBA, Ph.D.
+		Date: 10 December 2026
 	*/
-	// syntax                                                                   
-	qui desc
-	// check for the number of observations and variable limits                 
-	if ! _N  exit 0
-	if c(maxvar) - r(k) < 2 error 900
-	****
-	tempfile tmpf
-	tempvar  byid n p s
-
-	// sort the entire dataset at once or by groups and add the data-sorted flag
-	if ! _by() _sort `0'
-	else {   /* Use preserve, keep, and append to prepare the final dataset. */
-		egen    `byid' = group(`_byvars'),  m autotype // use .-.z/"" as values 
-		qui sum `byid'
-		forv i = `=r(min)'/`=r(max)' {
-			preserve
-			qui  keep if `byid' == `i'
-		   `=cond("`_byrc0'"!="","cap","")' _sort `0'  // (ignore) group errors 
-			qui  save           `tmpf',     replace
-			restore
-			qui  drop if `byid' == `i'
-			qui  append  using  `tmpf',     force
-		}    /* Do sort on the by- and sortvars to set the data-sorted flag. */
-		qui drop         `byid'
-	}
-	if "`_byvars'`s(varlist)'" != "" {
-		/* Save each sortvar into a string (`svl`) or numeric (`nvl`) macro. */
-		foreach  var of  varl `_byvars'  `s(varlist)' {
-			cap conf str var  `var'
-			if ! _rc loc svl "`svl' `var'"
-			else     loc nvl "`nvl' `var'"
-		}
-		/* Preserving the original string and numeric values of the sortvars in
-		   the matrices `s' and `n' in Mata, replace them with `p', perform the
-		   regular Stata `sort` (i.e., jumbling and collation), and replace the
-		   `p'-s with the sortvar values collated on the permutation vector. */
-		mata:                    `p' =          1::     st_nobs();          ///
-		mata: if ("`svl'" != "") `s' =  st_sdata(.,      tokens("`svl'"));  ///
-			                           st_sstore(.,      tokens("`svl'"),   ///
-			          strofreal( `p' #        J(1,ustrwordcount("`svl'"),1)));;
-		mata: if ("`nvl'" != "") `n' =   st_data(.,      tokens("`nvl'"));  ///
-			                            st_store(.,      tokens("`nvl'"),   ///
-			                   ( `p' #        J(1,ustrwordcount("`nvl'"),1)));;
-		sort `_byvars'  `s(varlist)'				   // sort and add the flag 
-		if ("`svl'" != "") {
-			mata:                      st_sstore(.,      tokens("`svl'"), `s')
-			mata: mata drop `s'                        // minimize memory usage 
-		}
-		if ("`nvl'" != "") {
-			mata:                       st_store(.,      tokens("`nvl'"), `n')
-			mata: mata drop `n'                        // minimize memory usage 
-		}
-		sret loc  varlist   ""						   // drop the sclass macro 
-	}
-end
-
-program def _sort, sclass
-	// syntax                                                                   
-	syntax																	///
-	anything [if] [in] [,													///
+	// syntax
+	syntax anything [if] [in] [,											///
 		First(string asis) Last(string asis) ignorec MFirst MLast ignorem	///
 		LOCale(string) st(integer -1) case(integer -1) cslv(integer -1)		///
 		norm(integer -1) num(integer -1) alt(integer -1) fr(integer -1)		///
-		format(string) codepoint(integer 129769) *							///
+		format(string) codepoint(integer 129769)							///
 	]
-	// adjust and preprocess options                                            
-	if ustrregexm("`anything'", "[+-]\s+") error 100
-	loc anything  = subinstr("`anything'", "+", "", .) /* strip plus signs */
-	foreach s in   `anything' {							 /* expand wildcards */
-		loc sign  = cond(ustrregexm("`s'", "^\s*-\s*"), "-", "")
-		qui ds   `=     ustrregexrf("`s'", "^\s*-\s*",  "",  . )'
-		mata:       st_local("signlist", st_local("signlist") + " "       + ///
-			       invtokens( "`sign'" :+  tokens(st_global("r(varlist)"))))
-		mata:       st_local("varlist",  st_local("varlist" ) + " "       + ///
-			                                      st_global("r(varlist)"))
-		mata:      st_global("s(varlist)",                                  ///
-			                                      st_local("varlist"    ))
+	if ! _N                                                           exit 0
+	if _by() & "`in'" != ""                                        error 190
+	if "`mfirst'" != "" & "`mlast'" != ""                        {
+		di as err "options mfirst and mlast may not be combined"
+		exit 184
 	}
-	loc anything  "`signlist'"
-	if ("`mfirst'" != ""                          )  & "`ignorem'" == ""	///
-	mata:           st_local("first",invtokens("." :+ (tokens(              ///
-		               /* sort .-.z first */ c("alpha"))) )  +      " .")
-	if ("`mlast'"  != "" | `"`first'`last'"' == "")  & "`ignorem'" == ""	///
-	mata:           st_local( "last",invtokens("." :+ (tokens(strreverse(	///
-		               /* sort .-.z  last */ c("alpha")))))  +      " .")
-	loc format      =   cond("`format'"  != "",   "`format'",  "%32.16f")
+	if ustrregexm(`"`anything'"', "[+-]\s+|[+-]$")                 error 100
+	loc format      =   cond("`format'"  != "",   "`format'",  "%21.0g")
 	conf form      `format'
 	loc locale      =   cond("`locale'"  != "",   "`locale'",				///
 													 c(locale_functions))
-	****
-	tempvar  select
-	tempname n p s
-
-	// obtain the permutation vector `p' in Mata from sorting the sortvar matrix
-	/* Generate a selectvar to use in Mata st_sdata()/st_sstore() functions. */
-	g   byte    `select' =  0
-	qui replace `select' =  1 `if' `in'				   // all rows or [if] [in] 
-	preserve
-	foreach var  of   varl `varlist' {
-		/* Since non-numeric string values cannot be 'destringed', the sortvars
-		   type must be str#/strL to allow sorting them as a single matrix with
-		   the help of Mata `sort()` function. The precision of sorting numeric
-		   values is set by the %fmt (default or user-provided value) specified
-		   in the `format()` option.                                         */
-		cap conf str  var  `var'
-		sca `n'  =          cond(_rc, 1, 0)			   // flag numeric sortvars 
-		qui tostring `var', replace force format(`format')
-		/* Save the maximum string length and the length of the integer part of
-		   each number into the macros `s` and `n`.                          */
-		mata: st_numscalar("`s'", max(strlen(    st_sdata(.,  "`var'"))));  ///
-			                             if (st_numscalar(   " `n'"  ))     ///
-			  st_numscalar("`n'", max(strlen( ustrregexrf(                  ///
-			                 st_sdata(., "`var'"), "^(\d+)[.,]\d+$", "$1"))));;
-		/* Equate string missing values "" and the 'tostringed' sysmiss ".". */
-		qui replace `var' = "." if mi(`var')
-		/* To ensure that substrings from the `first()` option are sorted first
-		   in the specified order, they are replaced in each sortvar with " #",
-		   where " " is a string of whitespaces, the Unicode character from the
-		   top of the UTF-8 table, with a length of `s' = max(strlen(sortvar)).
-		   This action is not performed for already 'tostringed' missing values
-		   (., .a, ..., .z) if the `ignorem` option is specified.            */
-		if `"`first'"' != "" {
-			loc f       = lower(ustrregexrf(`"`first'"',					///
-								".+,\s*([ustr]*regex[m]*|[ustr]*pos)$", "$1"))
-						if `"`f'"' == lower(`"`first'"'    ) loc f "strmatch"
-						else if  ustrregexm("`f'",  "regex") loc f "ustrregexm"
-						else if  ustrregexm("`f'", "[r]pos") loc f "ustrrpos"
-						else if  ustrregexm("`f'",    "pos") loc f "ustrpos"
-						if "`ignorec'" != ""                 loc t "ustrlower"
-			loc wrds    =   `t'(ustrregexrf(`"`first'"',					///
-								",\s*([ustr]*regex[m]*|[ustr]*pos)$",     ""))
-			forv    i   = 1(1)  `: word count `wrds'' {
-				loc w   : word  `i' of `wrds'
-				mata:              st_local("i", "0"                      * ///
-				(max(strlen(tokens(st_local("wrds"))))  - strlen("`i'" )) + ///
-					/* natural sorting requires leading zeros */ "`i'" )
-				qui replace  `var' = " " * `s' +							///
-																`"`i'"'		///
-				if  cond("`ignorem'" == "", 1,								///
-								!  ustrregexm(`var',  `"^[.a-z]{0,2}$"')) &	///
-					cond("`f'" != "strmatch" ,  `f'(`t'(`var'), `"`w'"'),	///
-												`t'(`var') ==   `"`w'"')
-			}
-		}
-		/* To ensure that substrings from the  `last()` option are sorted  last
-		   in the specified order, they are replaced in each sortvar with "©#",
-		   where "©" is a string of selected Unicode characters from the bottom
-		   of the UTF-8 table, a code point of which (default or user-provided)
-		   is specified in the `codepoint()` option, also with a length of `s'.
-		   This action is not performed for already 'tostringed' missing values
-		   (., .a, ..., .z) if the `ignorem` option is specified.            */
-		if `"`last'"'  != "" {
-			loc f       = lower(ustrregexrf( `"`last'"',					///
-								".+,\s*([ustr]*regex[m]*|[ustr]*pos)$", "$1"))
-						if `"`f'"' == lower( `"`last'"'    ) loc f "strmatch"
-						else if  ustrregexm("`f'",  "regex") loc f "ustrregexm"
-						else if  ustrregexm("`f'", "[r]pos") loc f "ustrrpos"
-						else if  ustrregexm("`f'",    "pos") loc f "ustrpos"
-						if "`ignorec'" != ""                 loc t "ustrlower"
-			loc wrds    =   `t'(ustrregexrf(  `"`last'"',					///
-								",\s*([ustr]*regex[m]*|[ustr]*pos)$",   ""  ))
-			forv    i   =         `: word count `wrds''(-1)1 {
-				loc w   : word  `=`: word count `wrds'' - `i' + 1' of `wrds'
-				mata:              st_local("i", "0"                      * ///
-				(max(strlen(tokens(st_local("wrds"))))  - strlen("`i'" )) + ///
-					/* natural sorting requires leading zeros */ "`i'" )
-				qui  replace `var' =  uchar(`codepoint') * `s' +			///
-																`"`i'"'		///
-				if   cond("`ignorem'"                      == "",     1,	///
-								!  ustrregexm(`var',  `"^[.a-z]{0,2}$"')) &	///
-					 cond("`f'" != "strmatch" , `f'(`t'(`var'), `"`w'"'),	///
-												`t'(`var') ==   `"`w'"')
-			}
-		}
-		/* To ensure proper numerical order, natural sorting requires ancillary
-		   leading zeros in the integer part of each 'tostringed' number.    */
-		if `n' qui replace `var' = "0" * (`n' - strlen(ustrregexrf( `var',	///
-							"^(\d+)[.,]\d+$", "$1"))) +             `var'
-		/* Transform all sortvars into null-terminated byte arrays based on the
-		   specified locale and any of the additional collation options.     */
-		if "`st'`case'`cslv'`norm'`num'`alt'`fr'" == ""						///
-			   qui replace `var' =   ustrsortkey(`var', "`locale'"        )
-		else   qui replace `var' = ustrsortkeyex(`var', "`locale'", `st',	///
-												 `case', `cslv',    `norm',	///
-												 `num',  `alt',     `fr'  )
-	}
-	/* The permutation vector is obtained from an ancillary column added to the
-	   matrix returned by Mata st_data(., 'sortvars', 'selectvar'), the rows of
-	   which are sorted on columns 2 through the number of sortvars + 1, with a
-	   negative index indicating descending order in a sortfvar.             */
-	qui sum `select'								   // r(sum) = number of 1s 
-	mata:   `p' = strtoreal(sort((strofreal(1::st_numscalar("r(sum)")),     ///
-		          st_sdata(., tokens("`varlist'"), "`select'")),            ///
-		          (2..(cols(tokens("`varlist'")) + 1))                   :* ///
-		          strtoreal(tokens(ustrregexra(ustrregexra("`anything'",    ///
-		          "(^|\s+)\w+", " 1"), "(^|\s+)-\w+", " -1"))))[.,1])
-
-	// collate for all rows with or a subset without adding the data-sorted flag
-	restore
-	/* Collate the rows of all variables in the dataset, selected with the help
-	   of the selectvar, on the permutation vector                           */
-	foreach var  of  varl  * {
-		cap conf str var  `var'
-		if  ! _rc {
-			mata: _collate((`s'=  st_sdata(., "`var'", "`select'")), `p')
-			mata:                st_sstore(., "`var'", "`select'",   `s')
-			mata: mata drop `s'                        // minimize memory usage 
-		}
-		else      {
-			mata: _collate((`n'=   st_data(., "`var'", "`select'")), `p')
-			mata:                 st_store(., "`var'", "`select'",   `n')
-			mata: mata drop `n'                        // minimize memory usage 
+	foreach o in st case cslv norm num alt fr {  // values of ustrsortkeyex()
+		loc a = cond("`o'" == "st", "-1 1 2 3 4 5",						///
+			cond("`o'" == "case", "-1 0 1 2", "-1 0 1"))
+		if ! `: list `o' in a'                                         {
+			di as err "option `o'() must be one of `a'"
+			exit 198
 		}
 	}
+	loc x "`st', `case', `cslv', `norm', `num', `alt', `fr'"
+	if "`x'" == "-1, -1, -1, -1, -1, -1, -1"							///
+		  loc skey `"ustrsortkey(@, "`locale'")"'
+	else  loc skey `"ustrsortkeyex(@, "`locale'", `x')"'
+	// sort variables (wildcards expanded, duplicates and by-variables skipped)
+	// and their signs
+	foreach s of loc anything {
+		loc d  = cond(substr("`s'", 1, 1) == "-", -1, 1)
+		unab u : `=ustrregexrf("`s'", "^[+-]", "")'
+		foreach v of loc u {
+			if ! `: list v in vars' & ! `: list v in _byvars' {
+				loc vars  `vars'  `v'
+				loc signs `signs' `d'
+			}
+		}
+	}
+	loc nv : word count `vars'
+	if ! `nv'                                                      {
+		if "`_byvars'" != "" sort `_byvars', stable    // only by-variables
+		exit 0
+	}
+	if c(maxvar) - c(k) < 3 * `nv' + 7                             error 900
+	// first() and last(): words and the way they are matched
+	foreach o in first last {
+		loc m_`o' "=="
+		if ustrregexm(`"``o''"', ",\s*(ustr)?(regexm?|r?pos)\s*$", 1) {
+			loc m_`o' = ustrlower(ustrregexs(2))
+			loc m_`o' = cond("`m_`o''" == "regexm", "regex", "`m_`o''")
+			loc `o'   = ustrregexrf(`"``o''"', ",[^,]*$", "")
+		}
+		loc n_`o' : word count ``o''
+		if "`m_`o''" != "regex"                                     continue
+		foreach w of loc `o' {                         // invalid expressions
+			if ustrregexm("", `"`w'"') < 0                               {
+				di as err `"`o'(): invalid regular expression `w'"'
+				exit 198
+			}
+		}
+	}
+	loc words = `n_first' + `n_last'
+	// sort the data: errors restore the original order and data-sorted flag
+	loc sorted : sortedby
+	tempvar id
+	qui g double `id' = _n
+	cap noi _usort "`vars'" "`signs'" "`_byvars'" `"`if'"' `"`in'"'		///
+		"`id'" `"`skey'"' "`format'" "`mfirst'" "`ignorem'" "`ignorec'"	///
+		`"`first'"' `"`last'"' "`m_first'" "`m_last'" `words'
+	if _rc {
+		loc rc = _rc
+		sort `id'
+		if "`sorted'" != "" sort `sorted', stable
+		exit `rc'
+	}
+end
 
-	// set a data-have-changed flag if `p' results in collation of variable rows
-	mata: if (`p' != sort(`p', 1)) st_updata(1);;
-	mata: mata drop `p'                                // minimize memory usage 
+program define _usort
+	args vars signs byvars if in id skey format mfirst ignorem ignorec		///
+		 first last m_first m_last words
+	// the rows: all ([if] and [in] are evaluated before any sorting)
+	tempvar sel ns tg
+	qui g byte `sel' = 1 `if' `in'
+	qui count if `sel' == 1
+	if ! r(N)                                                         exit 0
+	loc all = r(N) == _N
+	// fast path: numeric variables in ascending order and Stata's own order
+	loc fast = `all' & ! `words' & ("`mfirst'" == "" | "`ignorem'" != "")
+	foreach v of loc vars {
+		gettoken d signs : signs
+		loc dirs `dirs' `d'
+		cap conf str var `v', exact
+		if ! _rc | `d' < 0                                      loc fast 0
+	}
+	if `fast' {
+		drop `sel'
+		sort `byvars' `vars', stable
+		exit 0
+	}
+	// the keys of each variable: class, word rank and value
+	loc i = 0
+	foreach v of loc vars {
+		loc d : word `++i' of `dirs'
+		cap conf str var `v', exact
+		loc str = ! _rc
+		if `str' loc miss `"`v' == """'
+		else     loc miss "`v' >= ."
+		loc im ""
+		if "`ignorem'" != "" loc im `"& ! (`miss')"'
+		tempvar c r k t l
+		/* class: 0 missing (mfirst), 2 first(), 3 missing string (ignorem),
+		   4 other values, 5 missing number (ignorem), 6 last(), 8 missing  */
+		loc m = cond("`ignorem'" != "", cond(`str', 3, 5),					///
+				cond("`mfirst'" != "", 0, 8))
+		qui g byte `c' = cond(`miss', `m', 4) if `sel'
+		loc K `c'
+		loc T `T' `c'
+		if `words' {
+			/* the text of a value: missing values are ., .a, ..., .z     */
+			if `str' {
+				qui g strL `t' = cond(`v' == "", ".", `v') if `sel'
+				loc l ""
+			}
+			else {
+				qui g strL `t' = cond(`v' < ., strtrim(string(`v',		///
+					"`format'")), string(`v'))                    if `sel'
+				if "`: val lab `v''" != "" qui decode `v', gen(`l')
+				else loc l ""
+			}
+			qui g double `r' = .
+			foreach o in first last {
+				loc n : word count ``o''
+				forv j = 1/`n' {
+					loc w : word `j' of ``o''
+					_usort_if `v' `t' "`l'" `"`w'"' "`m_`o''"			///
+						"`ignorec'" "`str'"
+					loc x = cond("`o'" == "first", `j', `n' - `j' + 1)
+					qui replace `r' = `x' if `sel' & `r' >= . &			///
+						`r(cond)' `im'
+				}
+				loc z = cond("`o'" == "first", 2, 6)
+				qui replace `c' = `z' if `r' < . & ! inlist(`c', 2, 6)
+			}
+			drop `t'
+			if "`l'" != "" drop `l'
+			loc K `K' `r'
+			loc T `T' `r'
+		}
+		/* value: the variable, its locale sort key, or a descending rank   */
+		if ! `str' & `d' > 0 loc K `K' `v'
+		else if ! `str'      {
+			qui g double `k' = -`v' / 2 if `sel'	  // exact; missing below
+			qui replace  `k' = -c(maxdouble) + 27e306 if `sel' & `v' == .
+			qui replace `k' = -c(maxdouble) + 1e306*(27 - (strpos(c(alpha), ///
+				substr(string(`v'), 2, 1)) + 1) / 2) if `sel' & `v' > .
+			loc K `K' `k'
+			loc T `T' `k'
+		}
+		else                 {
+			loc x : subinstr local skey "@" "`v'"
+			qui g `k' = `x' if `sel'
+			if `d' < 0 {
+				tempvar q
+				sort `k'
+				qui g double `q' = -sum(_n == 1 | `k' != `k'[_n - 1])
+				drop `k'
+				loc k `q'
+			}
+			loc K `K' `k'
+			loc T `T' `k'
+		}
+		if `d' < 0 {                                   // descending: negate
+			qui replace `c' = -`c'
+			if `words' qui replace `r' = -`r'
+		}
+		loc keys `keys' `K'
+	}
+	// sort: all rows, or the selected rows in their own places
+	if `all' {
+		sort `byvars' `keys' `id'
+		drop `T'
+		/* the data-sorted flag on the sort variables: if Stata's own order
+		   of the variables (and the by-variables) agrees with the result   */
+		if strpos(" `dirs' ", "-1") | `words'                        exit 0
+		loc e ""
+		loc V `byvars' `vars'
+		loc n : word count `V'
+		if `n' > 40                                                   exit 0
+		forv j = `n'(-1)1 {
+			loc v : word `j' of `V'
+			if "`e'" == "" loc e "(`v' < `v'[_n-1])"
+			else loc e "(`v' < `v'[_n-1] | (`v' == `v'[_n-1] & `e'))"
+		}
+		cap count if _n > 1 & `e'
+		if ! _rc & ! r(N) sort `byvars' `vars', stable
+		exit 0
+	}
+	qui g byte `ns' = `sel' != 1
+	sort `ns' `byvars' `keys' `id'
+	qui count if ! `ns'
+	loc n = r(N)
+	qui g double `tg' = `id'
+	mata: st_store((1::`n'), "`tg'", sort(st_data((1::`n'), "`id'"), 1))
+	sort `tg'
+	drop `T' `ns' `sel' `tg'
+	if "`byvars'" != "" sort `byvars', stable
+end
+
+program define _usort_if, rclass
+	args v t l w m ignorec str
+	/* the condition under which variable `v' (text `t', value-label text
+	   `l') matches the word `w' in mode `m' (==, pos, rpos, regex)       */
+	if `"`w'"' == "" {                // an empty word matches nothing
+		return loc cond "(0)"
+		exit
+	}
+	loc s ""
+	foreach x in t l {
+		if "``x''" == "" continue
+		loc y "``x''"
+		if "`ignorec'" != "" & "`m'" != "regex" loc y "ustrlower(``x'')"
+		loc u `"`w'"'
+		if "`ignorec'" != "" & "`m'" != "regex" loc u = ustrlower(`"`w'"')
+		if "`ignorec'" != "" & "`m'" == "regex" loc u `"(?i)`w'"'
+		if      "`m'" == "=="    loc e `"`e'`s'`y' == `"`u'"'"'
+		else if "`m'" == "pos"   loc e `"`e'`s'ustrpos(`y', `"`u'"') > 0"'
+		else if "`m'" == "rpos"  loc e `"`e'`s'ustrrpos(`y', `"`u'"') > 0"'
+		else                     loc e `"`e'`s'ustrregexm(`y', `"`u'"')"'
+		loc s " | "
+	}
+	/* a number given as a word also matches the value exactly            */
+	loc x = real(`"`w'"')
+	if "`: type `v''" == "float" loc x "float(`x')"
+	if ! `str' & "`m'" == "==" & real(`"`w'"') < .                         ///
+		loc e `"`e'`s'`v' == `x'"'
+	return loc cond `"(`e')"'
 end
